@@ -30,6 +30,17 @@ Openvpn is configured to redirect all the trafic through the VPN so after the re
 
 If you want to be sure that everything has worked, once connected to the VPN, you can launch the tasks check_ifcongif.yml.
 
+## Supported clients
+
+`install_client.yml` detects the OS of the client from `/etc/os-release`, there is nothing to configure:
+
+| Client | OpenVPN package | Configuration folder | Service |
+|---|---|---|---|
+| Debian, Ubuntu, Raspberry Pi OS | Installed with `apt` | `/etc/openvpn/` | Started at boot by the package |
+| Pyro OS ([pyro-yocto](https://github.com/pyronear/pyro-yocto)) | Already in the image | `/etc/openvpn/client/` | `openvpn-client@client`, enabled by the role |
+
+Pyro OS is recognised by its Yocto `DISTRO` name, `pyronear-os`. Any other OS stops the role.
+
 ## Role Variables
 
 The following variables must be defined for the role to work. For sensitive values, it is recommended to use **Ansible Vault** in production environments.
