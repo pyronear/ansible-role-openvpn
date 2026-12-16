@@ -11,20 +11,47 @@
     - item is none or item | length == 0
   no_log: true
 
+# Pyro OS (the Yocto image of pyronear/pyro-yocto) has no apt and already ships
+# OpenVPN. It is recognised by its DISTRO name, written in /etc/os-release.
+- name: Read os-release
+  ansible.builtin.slurp:
+    src: /etc/os-release
+  register: os_release
+
+- name: Detect Pyro OS (Yocto)
+  ansible.builtin.set_fact:
+    openvpn_is_yocto: "{{ 'pyronear-os' in (os_release.content | b64decode) }}"
+
+- name: Check that the OS is supported
+  ansible.builtin.assert:
+    that:
+      - openvpn_is_yocto or 'debian' in (os_release.content | b64decode)
+    fail_msg: >-
+      Unknown OS: /etc/os-release contains neither 'pyronear-os' nor 'debian'.
+      Was the Yocto DISTRO renamed?
+
+# Debian starts every /etc/openvpn/*.conf at boot. Pyro OS only has the upstream
+# openvpn-client@ service, which reads /etc/openvpn/client/.
+- name: Set the OpenVPN client folder
+  ansible.builtin.set_fact:
+    openvpn_client_dir: "{{ '/etc/openvpn/client' if openvpn_is_yocto else '/etc/openvpn' }}"
+
 - name: Update and upgrade apt packages
   ansible.builtin.apt:
     update_cache: true
     upgrade: dist
     autoremove: true
+  when: not openvpn_is_yocto
 
 - name: Install openvpn
   ansible.builtin.apt:
     name: openvpn
     state: present
+  when: not openvpn_is_yocto
 
 - name: Check if client configuration exists on OpenVPN client
   ansible.builtin.stat:
-    path: "/etc/openvpn/client.conf"
+    path: "{{ openvpn_client_dir }}/client.conf"
   register: client_conf_stat
 
 - name: Get openvpn client configuration
@@ -36,30 +63,30 @@
 - name: Deploy client configuration on client
   ansible.builtin.copy:
     src: "/tmp/{{ inventory_hostname }}.ovpn"
-    dest: "/etc/openvpn/client.conf"
+    dest: "{{ openvpn_client_dir }}/client.conf"
     mode: '0600'
   when: not client_conf_stat.stat.exists
 
 - name: Check if client.conf file is not empty
   ansible.builtin.stat:
-    path: /etc/openvpn/client.conf
+    path: "{{ openvpn_client_dir }}/client.conf"
   register: conf_file_stat
 
 - name: Fail if client.conf file is empty
   ansible.builtin.fail:
-    msg: "The /etc/openvpn/client.conf file is empty!"
+    msg: "The {{ openvpn_client_dir }}/client.conf file is empty!"
   when: conf_file_stat.stat.size == 0
 
 - name: Ajouter la directive askpass dans client.conf
   ansible.builtin.lineinfile:
-    path: /etc/openvpn/client.conf
-    line: "askpass /etc/openvpn/auth.txt"
+    path: "{{ openvpn_client_dir }}/client.conf"
+    line: "askpass {{ openvpn_client_dir }}/auth.txt"
     insertafter: EOF
     state: present
 
 - name: Créer le fichier auth.txt
   ansible.builtin.file:
-    path: /etc/openvpn/auth.txt
+    path: "{{ openvpn_client_dir }}/auth.txt"
     state: touch
     mode: '0600'
     owner: root
@@ -69,9 +96,16 @@
 
 - name: Ajouter le mot de passe OpenVPN dans auth.txt
   ansible.builtin.copy:
-    dest: /etc/openvpn/auth.txt
+    dest: "{{ openvpn_client_dir }}/auth.txt"
     content: "{{ openvpn_client_password }}"
     owner: root
     group: root
     mode: '0600'
   no_log: true
+
+# Enabled, not started: like on Debian, the VPN comes up at the next reboot.
+- name: Enable the OpenVPN client service (Pyro OS)
+  ansible.builtin.systemd_service:
+    name: openvpn-client@client
+    enabled: true
+  when: openvpn_is_yocto
